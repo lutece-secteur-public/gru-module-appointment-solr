@@ -34,6 +34,7 @@
 package fr.paris.lutece.plugins.appointment.modules.solr.service;
 
 import java.io.IOException;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -58,8 +59,14 @@ final class SolrAppointmentLog
     private static final String REPAIR = "run a full indexing of Solr";
     private static final Set<Integer> GATEWAY_STATUS = Set.of( 502, 503, 504 );
 
-    /** The keys of the conditions that last */
-    private static final Set<String> CURRENT_KEYS = ConcurrentHashMap.newKeySet( );
+    /** The operations: a refusal lasts until the same operation succeeds */
+    enum Operation
+    {
+        FORM_WRITE, FORM_REMOVAL, SLOT_WRITE
+    }
+
+    /** The keys of the refusals that last, for each operation */
+    private static final Map<Operation, Set<String>> CURRENT_REFUSALS = new ConcurrentHashMap<>( );
 
     /** Private constructor */
     private SolrAppointmentLog( )
@@ -69,12 +76,14 @@ final class SolrAppointmentLog
     /**
      * Logs a failed write
      *
+     * @param operation
+     *            the operation
      * @param strWhat
      *            what is not written, with its identifier
      * @param e
      *            the failure
      */
-    static void failed( String strWhat, Exception e )
+    static void failed( Operation operation, String strWhat, Exception e )
     {
         SolrException refusal = ExceptionUtils.throwableOfType( e, SolrException.class );
         int nStatus = refusal == null ? 0 : refusal.code( );
@@ -83,13 +92,15 @@ final class SolrAppointmentLog
 
         if ( GATEWAY_STATUS.contains( nStatus ) || ( nStatus == 0 && ExceptionUtils.indexOfType( e, IOException.class ) >= 0 ) )
         {
-            repeated( KEY_OUTAGE, "Solr cannot be reached (" + strReason + ") : " + strWhat
+            REPEATED_ERRORS.errorWithoutException( KEY_OUTAGE, "Solr cannot be reached (" + strReason + ") : " + strWhat
                     + " not updated in the index. The changes made during the outage are not indexed again: once it answers, " + REPAIR + ".", e );
         }
         else
             if ( nStatus > 0 )
             {
-                repeated( KEY_REFUSED + nStatus, "Solr refused a write (" + strReason + ") : " + strWhat
+                String strKey = KEY_REFUSED + operation + "." + nStatus;
+                CURRENT_REFUSALS.computeIfAbsent( operation, key -> ConcurrentHashMap.newKeySet( ) ).add( strKey );
+                REPEATED_ERRORS.errorWithoutException( strKey, "Solr refused a write (" + strReason + ") : " + strWhat
                         + " not updated in the index. Check the URL, the account and the index, then " + REPAIR + ".", e );
             }
             else
@@ -101,41 +112,38 @@ final class SolrAppointmentLog
     /**
      * Logs a failed removal: the document stays searchable, so each one is named
      *
+     * @param operation
+     *            the operation
      * @param strWhat
      *            what is not removed, with its identifier
      * @param e
      *            the failure
      */
-    static void removalFailed( String strWhat, Exception e )
+    static void removalFailed( Operation operation, String strWhat, Exception e )
     {
-        failed( strWhat, e );
+        failed( operation, strWhat, e );
         LOGGER.warn( "Removed but still in the Solr index: {}. To take it off, {}.", strWhat, REPAIR );
     }
 
     /**
-     * Tells that Solr did a write: the outage and the refusals are over
+     * Tells that Solr did an operation: the outage is over, and the refusals of this operation
+     *
+     * @param operation
+     *            the operation
      */
-    static void answered( )
+    static void answered( Operation operation )
     {
-        long lCount = 0;
+        long lCount = REPEATED_ERRORS.end( KEY_OUTAGE );
+        Set<String> setKeys = CURRENT_REFUSALS.remove( operation );
 
-        for ( String strKey : CURRENT_KEYS )
+        if ( setKeys != null )
         {
-            if ( CURRENT_KEYS.remove( strKey ) )
-            {
-                lCount += REPEATED_ERRORS.end( strKey );
-            }
+            lCount += setKeys.stream( ).mapToLong( REPEATED_ERRORS::end ).sum( );
         }
 
         if ( lCount > 0 )
         {
             LOGGER.warn( "Solr answers again after {} failed write(s) on this instance. The appointment index is not up to date: {}.", lCount, REPAIR );
         }
-    }
-
-    private static void repeated( String strKey, String strMessage, Exception e )
-    {
-        CURRENT_KEYS.add( strKey );
-        REPEATED_ERRORS.errorWithoutException( strKey, strMessage, e );
     }
 }

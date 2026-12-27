@@ -42,6 +42,7 @@ import java.net.ConnectException;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
+import fr.paris.lutece.plugins.appointment.modules.solr.service.SolrAppointmentLog.Operation;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LogEvent;
@@ -70,7 +71,11 @@ public class SolrAppointmentLogTest
     @BeforeEach
     void startCapture( )
     {
-        SolrAppointmentLog.answered( );
+        for ( Operation operation : Operation.values( ) )
+        {
+            SolrAppointmentLog.answered( operation );
+        }
+
         _logger = (org.apache.logging.log4j.core.Logger) LogManager.getLogger( SolrAppointmentLog.class );
         _appender = new AbstractAppender( "SolrAppointmentLogTest", null, null, true, Property.EMPTY_ARRAY )
         {
@@ -92,7 +97,11 @@ public class SolrAppointmentLogTest
         _logger.removeAppender( _appender );
         _logger.setLevel( _previousLevel );
         _appender.stop( );
-        SolrAppointmentLog.answered( );
+
+        for ( Operation operation : Operation.values( ) )
+        {
+            SolrAppointmentLog.answered( operation );
+        }
     }
 
     /**
@@ -101,14 +110,14 @@ public class SolrAppointmentLogTest
     @Test
     void testOutageThenReturn( )
     {
-        SolrAppointmentLog.failed( "slot 1", new SolrServerException( CANARY, new ConnectException( CANARY ) ) );
-        SolrAppointmentLog.failed( "slot 2", new SolrServerException( CANARY, new ConnectException( CANARY ) ) );
+        SolrAppointmentLog.failed( Operation.FORM_WRITE, "slot 1", new SolrServerException( CANARY, new ConnectException( CANARY ) ) );
+        SolrAppointmentLog.failed( Operation.FORM_WRITE, "slot 2", new SolrServerException( CANARY, new ConnectException( CANARY ) ) );
         assertEquals( 1, _listEvents.size( ) );
         assertLine( 0, Level.ERROR, "Solr cannot be reached" );
         assertLine( 0, Level.ERROR, "full indexing" );
 
-        SolrAppointmentLog.answered( );
-        SolrAppointmentLog.answered( );
+        SolrAppointmentLog.answered( Operation.FORM_WRITE );
+        SolrAppointmentLog.answered( Operation.FORM_WRITE );
         assertEquals( 2, _listEvents.size( ) );
         assertLine( 1, Level.WARN, "answers again after 2 failed write(s)" );
         assertLine( 1, Level.WARN, "full indexing" );
@@ -120,8 +129,8 @@ public class SolrAppointmentLogTest
     @Test
     void testEachFailedRemovalIsNamed( )
     {
-        SolrAppointmentLog.removalFailed( "appointment 1", new SolrServerException( CANARY, new ConnectException( CANARY ) ) );
-        SolrAppointmentLog.removalFailed( "appointment 2", new SolrServerException( CANARY, new ConnectException( CANARY ) ) );
+        SolrAppointmentLog.removalFailed( Operation.FORM_REMOVAL, "appointment 1", new SolrServerException( CANARY, new ConnectException( CANARY ) ) );
+        SolrAppointmentLog.removalFailed( Operation.FORM_REMOVAL, "appointment 2", new SolrServerException( CANARY, new ConnectException( CANARY ) ) );
         assertEquals( 3, _listEvents.size( ) );
         assertLine( 0, Level.ERROR, "cannot be reached" );
         assertLine( 1, Level.WARN, "appointment 1" );
@@ -136,11 +145,11 @@ public class SolrAppointmentLogTest
     {
         for ( int i = 0; i < 3; i++ )
         {
-            SolrAppointmentLog.failed( "slot 1", new SolrException( ErrorCode.UNAUTHORIZED, CANARY ) );
-            SolrAppointmentLog.failed( "slot 1", new SolrException( ErrorCode.NOT_FOUND, CANARY ) );
+            SolrAppointmentLog.failed( Operation.FORM_WRITE, "slot 1", new SolrException( ErrorCode.UNAUTHORIZED, CANARY ) );
+            SolrAppointmentLog.failed( Operation.FORM_WRITE, "slot 1", new SolrException( ErrorCode.NOT_FOUND, CANARY ) );
         }
 
-        SolrAppointmentLog.failed( "slot 1", new SolrException( ErrorCode.SERVICE_UNAVAILABLE, CANARY ) );
+        SolrAppointmentLog.failed( Operation.FORM_WRITE, "slot 1", new SolrException( ErrorCode.SERVICE_UNAVAILABLE, CANARY ) );
         assertEquals( 3, _listEvents.size( ) );
         assertLine( 0, Level.ERROR, "refused a write (status 401)" );
         assertLine( 1, Level.ERROR, "refused a write (status 404)" );
@@ -153,12 +162,28 @@ public class SolrAppointmentLogTest
     @Test
     void testOtherErrorIsWrittenEachTime( )
     {
-        SolrAppointmentLog.failed( "slot 1", new SolrServerException( CANARY, null ) );
-        SolrAppointmentLog.failed( "slot 2", new SolrServerException( CANARY, null ) );
+        SolrAppointmentLog.failed( Operation.FORM_WRITE, "slot 1", new SolrServerException( CANARY, null ) );
+        SolrAppointmentLog.failed( Operation.FORM_WRITE, "slot 2", new SolrServerException( CANARY, null ) );
         assertEquals( 2, _listEvents.size( ) );
         assertLine( 1, Level.ERROR, "slot 2" );
     }
 
+
+    /**
+     * The success of an operation does not end the refusals of another one
+     */
+    @Test
+    void testRefusalLastsUntilItsOperationSucceeds( )
+    {
+        SolrAppointmentLog.failed( Operation.FORM_WRITE, "document 1", new SolrException( ErrorCode.UNAUTHORIZED, CANARY ) );
+        SolrAppointmentLog.answered( Operation.FORM_REMOVAL );
+        SolrAppointmentLog.failed( Operation.FORM_WRITE, "document 2", new SolrException( ErrorCode.UNAUTHORIZED, CANARY ) );
+        assertEquals( 1, _listEvents.size( ) );
+
+        SolrAppointmentLog.answered( Operation.FORM_WRITE );
+        assertEquals( 2, _listEvents.size( ) );
+        assertLine( 1, Level.WARN, "after 2 failed write(s)" );
+    }
 
     private void assertLine( int nIndex, Level level, String strFragment )
     {

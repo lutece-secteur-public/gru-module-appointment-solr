@@ -33,6 +33,7 @@
  */
 package fr.paris.lutece.plugins.appointment.modules.solr.service;
 
+import fr.paris.lutece.plugins.appointment.modules.solr.service.SolrAppointmentLog.Operation;
 import java.io.IOException;
 import java.util.Comparator;
 import java.util.List;
@@ -84,7 +85,7 @@ public class SolrAppointmentListener
         {
             AppointmentFormDTO appointmentForm = FormService.buildAppointmentFormWithoutReservationRule( nIdForm );
             _solrAppointmentIndexer.deleteFormAndListSlots( nIdForm, sbLogs );
-            SolrAppointmentLog.answered( );
+            SolrAppointmentLog.answered( Operation.FORM_WRITE );
             if ( appointmentForm.getIsActive( ) )
             {
                 _solrAppointmentIndexer.writeFormAndListSlots( appointmentForm, sbLogs );
@@ -92,7 +93,7 @@ public class SolrAppointmentListener
         }
         catch( IOException | SolrServerException | SolrException e )
         {
-            SolrAppointmentLog.failed( "form " + nIdForm + " and its slots", e );
+            SolrAppointmentLog.failed( Operation.FORM_WRITE, "form " + nIdForm + " and its slots", e );
         }
     }
 
@@ -111,7 +112,7 @@ public class SolrAppointmentListener
         }
         catch( IOException e )
         {
-            SolrAppointmentLog.failed( "slot " + slot.getIdSlot( ), e );
+            SolrAppointmentLog.failed( Operation.SLOT_WRITE, "slot " + slot.getIdSlot( ), e );
         }
     }
 
@@ -127,11 +128,11 @@ public class SolrAppointmentListener
         try
         {
             _solrAppointmentIndexer.deleteFormAndListSlots( nIdForm, sbLogs );
-            SolrAppointmentLog.answered( );
+            SolrAppointmentLog.answered( Operation.FORM_REMOVAL );
         }
         catch( IOException | SolrServerException | SolrException e )
         {
-            SolrAppointmentLog.removalFailed( "form " + nIdForm + " and its slots", e );
+            SolrAppointmentLog.removalFailed( Operation.FORM_REMOVAL, "form " + nIdForm + " and its slots", e );
         }
     }
 
