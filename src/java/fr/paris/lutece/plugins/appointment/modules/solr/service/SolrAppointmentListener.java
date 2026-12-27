@@ -38,6 +38,7 @@ import java.util.Comparator;
 import java.util.List;
 
 import org.apache.solr.client.solrj.SolrServerException;
+import org.apache.solr.common.SolrException;
 
 import fr.paris.lutece.plugins.appointment.business.planning.WeekDefinition;
 import fr.paris.lutece.plugins.appointment.business.rule.ReservationRule;
@@ -51,7 +52,6 @@ import fr.paris.lutece.plugins.appointment.service.event.SlotEndingTimeChangedEv
 import fr.paris.lutece.plugins.appointment.service.event.SlotEvent;
 import fr.paris.lutece.plugins.appointment.service.event.WeekDefinitionEvent;
 import fr.paris.lutece.plugins.appointment.web.dto.AppointmentFormDTO;
-import fr.paris.lutece.portal.service.util.AppLogService;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.ObservesAsync;
 import jakarta.inject.Inject;
@@ -84,14 +84,15 @@ public class SolrAppointmentListener
         {
             AppointmentFormDTO appointmentForm = FormService.buildAppointmentFormWithoutReservationRule( nIdForm );
             _solrAppointmentIndexer.deleteFormAndListSlots( nIdForm, sbLogs );
+            SolrAppointmentLog.answered( );
             if ( appointmentForm.getIsActive( ) )
             {
                 _solrAppointmentIndexer.writeFormAndListSlots( appointmentForm, sbLogs );
             }
         }
-        catch( IOException | SolrServerException e )
+        catch( IOException | SolrServerException | SolrException e )
         {
-            AppLogService.error( "Error during SolrAppointmentListener reindexForm: {}", sbLogs, e );
+            SolrAppointmentLog.failed( "form " + nIdForm + " and its slots", e );
         }
     }
 
@@ -110,7 +111,7 @@ public class SolrAppointmentListener
         }
         catch( IOException e )
         {
-            AppLogService.error( "Error during SolrAppointmentListener reindexSlot: {}", sbLogs, e );
+            SolrAppointmentLog.failed( "slot " + slot.getIdSlot( ), e );
         }
     }
 
@@ -126,10 +127,11 @@ public class SolrAppointmentListener
         try
         {
             _solrAppointmentIndexer.deleteFormAndListSlots( nIdForm, sbLogs );
+            SolrAppointmentLog.answered( );
         }
-        catch( IOException | SolrServerException e )
+        catch( IOException | SolrServerException | SolrException e )
         {
-            AppLogService.error( "Error during SolrAppointmentListener deleteForm: {}", sbLogs, e );
+            SolrAppointmentLog.removalFailed( "form " + nIdForm + " and its slots", e );
         }
     }
 

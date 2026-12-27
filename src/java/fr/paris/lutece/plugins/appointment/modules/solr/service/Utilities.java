@@ -35,7 +35,9 @@ package fr.paris.lutece.plugins.appointment.modules.solr.service;
 
 import java.time.format.DateTimeFormatter;
 
-import fr.paris.lutece.portal.service.util.AppLogService;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * Utilities and constants for Appointment Solr
@@ -45,6 +47,7 @@ import fr.paris.lutece.portal.service.util.AppLogService;
  */
 public final class Utilities
 {
+    private static final Logger LOGGER = LogManager.getLogger( );
 
     public static final String APPOINTMENT_FORM_NAME = "appointmentForm";
     public static final String APPOINTMENT_DESCRIPTION = "Appointments and slots indexer";
@@ -95,7 +98,7 @@ public final class Utilities
             }
             else
             {
-                AppLogService.error( "SolrAppointmentIndexer, unknown resourceType: {}", strResourceType );
+                LOGGER.error( "SolrAppointmentIndexer, unknown resourceType: {}", strResourceType );
                 return null;
             }
         return stringBuilder.toString( );

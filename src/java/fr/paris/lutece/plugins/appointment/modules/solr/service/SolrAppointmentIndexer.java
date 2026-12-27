@@ -43,6 +43,8 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.apache.solr.client.solrj.SolrServerException;
 import org.apache.solr.client.solrj.response.UpdateResponse;
 import org.apache.solr.client.solrj.util.ClientUtils;
@@ -55,7 +57,6 @@ import fr.paris.lutece.plugins.search.solr.indexer.SolrIndexer;
 import fr.paris.lutece.plugins.search.solr.indexer.SolrIndexerService;
 import fr.paris.lutece.plugins.search.solr.indexer.SolrItem;
 import fr.paris.lutece.portal.service.search.SearchItem;
-import fr.paris.lutece.portal.service.util.AppLogService;
 import fr.paris.lutece.portal.service.util.AppPropertiesService;
 import jakarta.enterprise.context.ApplicationScoped;
 
@@ -68,6 +69,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 @ApplicationScoped
 public class SolrAppointmentIndexer implements SolrIndexer
 {
+    private static final Logger LOGGER = LogManager.getLogger( );
 
     private static ConcurrentMap<String, Object> _lockIndexer = new ConcurrentHashMap<>( );
 
@@ -83,7 +85,7 @@ public class SolrAppointmentIndexer implements SolrIndexer
             }
             catch( IOException e )
             {
-                AppLogService.error( "Error indexing AppointmentForm {}", appointmentForm.getIdForm( ), e );
+                LOGGER.error( "Error indexing AppointmentForm {}", appointmentForm.getIdForm( ), e );
                 errors.add( e.toString( ) );
             }
         }
@@ -105,7 +107,7 @@ public class SolrAppointmentIndexer implements SolrIndexer
             }
             else
             {
-                AppLogService.error( "SolrAppointmentIndexer, unknown resourceType: {}", strResourceType );
+                LOGGER.error( "SolrAppointmentIndexer, unknown resourceType: {}", strResourceType );
                 return null;
             }
         return stringBuilder.toString( );
