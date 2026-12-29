@@ -37,7 +37,9 @@ import fr.paris.lutece.plugins.appointment.modules.solr.service.SolrAppointmentL
 import java.io.IOException;
 import java.util.Comparator;
 import java.util.List;
+import java.util.function.IntFunction;
 
+import org.apache.logging.log4j.LogManager;
 import org.apache.solr.client.solrj.SolrServerException;
 import org.apache.solr.common.SolrException;
 
@@ -53,6 +55,7 @@ import fr.paris.lutece.plugins.appointment.service.event.SlotEndingTimeChangedEv
 import fr.paris.lutece.plugins.appointment.service.event.SlotEvent;
 import fr.paris.lutece.plugins.appointment.service.event.WeekDefinitionEvent;
 import fr.paris.lutece.plugins.appointment.web.dto.AppointmentFormDTO;
+import fr.paris.lutece.portal.service.util.RepeatedErrorLog;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.ObservesAsync;
 import jakarta.inject.Inject;
@@ -69,6 +72,9 @@ import jakarta.inject.Inject;
 @ApplicationScoped
 public class SolrAppointmentListener
 {
+    private static final RepeatedErrorLog REPEATED_ERRORS = new RepeatedErrorLog( LogManager.getLogger( ) );
+    private static final String KEY_RULE = "appointment.solr.rule";
+
     @Inject
     private SolrAppointmentIndexer _solrAppointmentIndexer;
 
@@ -232,6 +238,32 @@ public class SolrAppointmentListener
     }
 
     /**
+     * Get the form of a week definition event: the one of the event, or else the one of the reservation rule
+     *
+     * @param event
+     *            the week definition event
+     * @param findRule
+     *            finds a reservation rule from its id
+     * @return the form id, 0 if it is unknown
+     */
+    static int getIdForm( WeekDefinitionEvent event, IntFunction<ReservationRule> findRule )
+    {
+        if ( event.getIdForm( ) != 0 )
+        {
+            return event.getIdForm( );
+        }
+        int nIdRule = event.getWeekDefinition( ).getIdReservationRule( );
+        ReservationRule rule = findRule.apply( nIdRule );
+        if ( rule == null )
+        {
+            REPEATED_ERRORS.warnWithoutException( KEY_RULE, "Reservation rule " + nIdRule + " not found: the Solr index of the slots is not updated"
+                    + " for the week definition from " + event.getWeekDefinition( ).getDateOfApply( ) + " to " + event.getWeekDefinition( ).getEndingDateOfApply( ) );
+            return 0;
+        }
+        return rule.getIdForm( );
+    }
+
+    /**
      * Observes week definition events (assigned, unassigned, list changed)
      *
      * @param event
@@ -242,10 +274,10 @@ public class SolrAppointmentListener
         if ( event.getWeekDefinition( ) != null )
         {
             WeekDefinition week = event.getWeekDefinition( );
-            ReservationRule rule = ReservationRuleService.findReservationRuleById( week.getIdReservationRule( ) );
-            if ( FormUtil.isPeriodValidToIndex( rule.getIdForm( ), week.getDateOfApply( ), week.getEndingDateOfApply( ) ) )
+            int nIdForm = getIdForm( event, ReservationRuleService::findReservationRuleById );
+            if ( nIdForm != 0 && FormUtil.isPeriodValidToIndex( nIdForm, week.getDateOfApply( ), week.getEndingDateOfApply( ) ) )
             {
-                updateForm( rule.getIdForm( ) );
+                updateForm( nIdForm );
             }
         }
         else if ( event.getListWeekDefinition( ) != null )

@@ -44,6 +44,8 @@ import fr.paris.lutece.portal.service.image.ImageResourceManager;
 import fr.paris.lutece.portal.web.l10n.LocaleService;
 import fr.paris.lutece.util.url.UrlItem;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 import java.time.DayOfWeek;
 import java.time.LocalDate;
@@ -60,6 +62,8 @@ import java.util.List;
  */
 public final class FormUtil
 {
+    private static final Logger LOGGER = LogManager.getLogger( );
+
 
     private static final String MIN_HOURS_BEFORE_APPOINTMENT = "min_hours_before_appointment";
     private static final String FORM_ID_CATEGORY = "form_id_category";
@@ -206,6 +210,13 @@ public final class FormUtil
     {
 
         AppointmentFormDTO form = FormService.buildAppointmentFormWithoutReservationRule( nIdForm );
+
+        if ( form == null )
+        {
+            // removed since the event: its own event deletes it from the index
+            LOGGER.debug( "The appointment form {} no longer exists, its period is not indexed", nIdForm );
+            return false;
+        }
 
         int nNbWeeksToDisplay = form.getNbWeeksToDisplay( );
         LocalDate startingDateOfDisplay = LocalDateTime.now( ).plusHours( form.getMinTimeBeforeAppointment( ) ).toLocalDate( );

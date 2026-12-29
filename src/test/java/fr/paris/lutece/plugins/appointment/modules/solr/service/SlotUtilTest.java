@@ -51,6 +51,12 @@ public class SlotUtilTest extends LuteceTestCase
      * Consecutive slots are counted from each slot, a gap in time breaks the sequence.
      */
     @Test
+    public void testPeriodOfAFormRemovedSinceTheEvent( )
+    {
+        assertFalse( FormUtil.isPeriodValidToIndex( -1, java.time.LocalDate.now( ), java.time.LocalDate.now( ).plusDays( 6 ) ) );
+    }
+
+    @Test
     public void testCalculateConsecutiveSlots( )
     {
         LocalDateTime l6am = LocalDateTime.now( ).withHour( 6 ).withMinute( 0 ).withSecond( 0 );
