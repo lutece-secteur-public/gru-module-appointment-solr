@@ -41,6 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.net.ConnectException;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import fr.paris.lutece.plugins.appointment.modules.solr.service.SolrAppointmentLog.Operation;
 import org.apache.logging.log4j.Level;
@@ -67,15 +68,20 @@ public class SolrAppointmentLogTest
     private org.apache.logging.log4j.core.Logger _logger;
     private AbstractAppender _appender;
     private Level _previousLevel;
+    private Runnable _previousWakeUp;
+    private final AtomicInteger _nWakeUps = new AtomicInteger( );
 
     @BeforeEach
     void startCapture( )
     {
+        _previousWakeUp = SolrAppointmentLog._wakeUp;
+        SolrAppointmentLog._wakeUp = _nWakeUps::incrementAndGet;
         for ( Operation operation : Operation.values( ) )
         {
             SolrAppointmentLog.answered( operation );
         }
 
+        _nWakeUps.set( 0 );
         _logger = (org.apache.logging.log4j.core.Logger) LogManager.getLogger( SolrAppointmentLog.class );
         _appender = new AbstractAppender( "SolrAppointmentLogTest", null, null, true, Property.EMPTY_ARRAY )
         {
@@ -102,10 +108,11 @@ public class SolrAppointmentLogTest
         {
             SolrAppointmentLog.answered( operation );
         }
+        SolrAppointmentLog._wakeUp = _previousWakeUp;
     }
 
     /**
-     * An outage is written once, then its end with the advice of a full indexing
+     * An outage is written once, then its end, which wakes up the daemon of the pending updates
      */
     @Test
     void testOutageThenReturn( )
@@ -114,13 +121,16 @@ public class SolrAppointmentLogTest
         SolrAppointmentLog.failed( Operation.FORM_WRITE, "slot 2", new SolrServerException( CANARY, new ConnectException( CANARY ) ) );
         assertEquals( 1, _listEvents.size( ) );
         assertLine( 0, Level.ERROR, "Solr cannot be reached" );
-        assertLine( 0, Level.ERROR, "full indexing" );
+        assertLine( 0, Level.ERROR, "it stays in the queue" );
+        assertTrue( SolrAppointmentLog.isPaused( ) );
+        assertEquals( 0, _nWakeUps.get( ) );
 
         SolrAppointmentLog.answered( Operation.FORM_WRITE );
         SolrAppointmentLog.answered( Operation.FORM_WRITE );
         assertEquals( 2, _listEvents.size( ) );
-        assertLine( 1, Level.WARN, "answers again after 2 failed write(s)" );
-        assertLine( 1, Level.WARN, "full indexing" );
+        assertLine( 1, Level.INFO, "answers again after 2 failed write(s)" );
+        assertFalse( SolrAppointmentLog.isPaused( ) );
+        assertEquals( 1, _nWakeUps.get( ), "not at each success" );
     }
 
     /**
@@ -182,7 +192,7 @@ public class SolrAppointmentLogTest
 
         SolrAppointmentLog.answered( Operation.FORM_WRITE );
         assertEquals( 2, _listEvents.size( ) );
-        assertLine( 1, Level.WARN, "after 2 failed write(s)" );
+        assertLine( 1, Level.INFO, "after 2 failed write(s)" );
     }
 
     private void assertLine( int nIndex, Level level, String strFragment )

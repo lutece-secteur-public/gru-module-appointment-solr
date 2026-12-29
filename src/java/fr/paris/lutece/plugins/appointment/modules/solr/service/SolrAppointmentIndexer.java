@@ -48,10 +48,12 @@ import org.apache.logging.log4j.Logger;
 import org.apache.solr.client.solrj.SolrServerException;
 import org.apache.solr.client.solrj.response.UpdateResponse;
 import org.apache.solr.client.solrj.util.ClientUtils;
+import org.apache.solr.common.SolrException;
 import fr.paris.lutece.plugins.appointment.business.slot.Slot;
 import fr.paris.lutece.plugins.appointment.service.FormService;
 import fr.paris.lutece.plugins.appointment.web.dto.AppointmentFormDTO;
 import fr.paris.lutece.plugins.search.solr.business.SolrServerService;
+import fr.paris.lutece.plugins.appointment.modules.solr.service.SolrAppointmentLog.Operation;
 import fr.paris.lutece.plugins.search.solr.business.field.Field;
 import fr.paris.lutece.plugins.search.solr.indexer.SolrIndexer;
 import fr.paris.lutece.plugins.search.solr.indexer.SolrIndexerService;
@@ -82,10 +84,13 @@ public class SolrAppointmentIndexer implements SolrIndexer
             try
             {
                 writeFormAndListSlots( appointmentForm );
+                SolrAppointmentLog.answered( Operation.FORM_WRITE );
             }
-            catch( IOException e )
+            catch( IOException | SolrServerException | SolrException e )
             {
-                LOGGER.error( "Error indexing AppointmentForm {}", appointmentForm.getIdForm( ), e );
+                // recorded after the failure, the end of the full indexing only removes the older actions
+                PendingSolrActions.record( appointmentForm.getIdForm( ) );
+                SolrAppointmentLog.failed( Operation.FORM_WRITE, "form " + appointmentForm.getIdForm( ) + " and its slots", e );
                 errors.add( e.toString( ) );
             }
         }
@@ -144,6 +149,12 @@ public class SolrAppointmentIndexer implements SolrIndexer
     }
 
     @Override
+    public List<String> getTypesProcessedByModule( )
+    {
+        return List.of( PendingSolrActions.TYPE );
+    }
+
+    @Override
     public String getVersion( )
     {
         return Utilities.APPOINTMENT_VERSION;
@@ -173,7 +184,7 @@ public class SolrAppointmentIndexer implements SolrIndexer
      *            the appointment form
      * @throws IOException
      */
-    public void writeFormAndListSlots( AppointmentFormDTO appointmentForm ) throws IOException
+    public void writeFormAndListSlots( AppointmentFormDTO appointmentForm ) throws SolrServerException, IOException
     {
         writeFormAndListSlots( appointmentForm, currentLogs( ) );
     }
@@ -186,20 +197,21 @@ public class SolrAppointmentIndexer implements SolrIndexer
      * @param sbLogs
      *            the logs
      * @throws IOException
+     *             if Solr does not answer
      */
-    public void writeFormAndListSlots( AppointmentFormDTO appointmentForm, StringBuilder sbLogs ) throws IOException
+    public void writeFormAndListSlots( AppointmentFormDTO appointmentForm, StringBuilder sbLogs ) throws SolrServerException, IOException
     {
         Object lock = getLock( Utilities.buildResourceUid( Integer.toString( appointmentForm.getIdForm( ) ), Utilities.RESOURCE_TYPE_APPOINTMENT ) );
         synchronized( lock )
         {
             List<Slot> listAllSlots = SlotUtil.getAllSlots( appointmentForm );
-            SolrIndexerService.write( FormUtil.getFormItem( appointmentForm, listAllSlots ), sbLogs );
             List<SolrItem> listItems = new ArrayList<>( );
+            listItems.add( FormUtil.getFormItem( appointmentForm, listAllSlots ) );
             for ( Slot appointmentSlot : listAllSlots )
             {
                 listItems.add( SlotUtil.getSlotItem( appointmentForm, appointmentSlot, listAllSlots ) );
             }
-            SolrIndexerService.write( listItems, sbLogs );
+            SolrIndexerService.writeOrFail( listItems, sbLogs );
         }
     }
 
@@ -210,7 +222,7 @@ public class SolrAppointmentIndexer implements SolrIndexer
      *            The id of the slot to write / update
      * @throws IOException
      */
-    public void writeSlotAndForm( Slot slot ) throws IOException
+    public void writeSlotAndForm( Slot slot ) throws SolrServerException, IOException
     {
         writeSlotAndForm( slot, currentLogs( ) );
     }
@@ -222,7 +234,7 @@ public class SolrAppointmentIndexer implements SolrIndexer
      *            The id of the slot to write / update
      * @throws IOException
      */
-    public void writeSlotAndForm( Slot slot, StringBuilder sbLogs ) throws IOException
+    public void writeSlotAndForm( Slot slot, StringBuilder sbLogs ) throws SolrServerException, IOException
     {
         writeSlotAndForm( slot, sbLogs, null );
     }
@@ -236,7 +248,7 @@ public class SolrAppointmentIndexer implements SolrIndexer
      *            the logs
      * @throws IOException
      */
-    public void writeSlotAndForm( Slot slot, StringBuilder sbLogs, Queue<Slot> listSlotToIndex ) throws IOException
+    public void writeSlotAndForm( Slot slot, StringBuilder sbLogs, Queue<Slot> listSlotToIndex ) throws SolrServerException, IOException
     {
         Object lock = getLock( SlotUtil.getSlotUid( slot ) );
         synchronized( lock )
@@ -244,7 +256,7 @@ public class SolrAppointmentIndexer implements SolrIndexer
             Set<Slot> listSlotAdded = new HashSet<>( );
             Set<SolrItem> listItems = new HashSet<>( );
             AppointmentFormDTO appointmentForm = FormService.buildAppointmentFormWithoutReservationRule( slot.getIdForm( ) );
-            if ( appointmentForm.getIsActive( ) )
+            if ( appointmentForm != null && appointmentForm.getIsActive( ) )
             {
 
                 List<Slot> listAllSlots = SlotUtil.getAllSlots( appointmentForm );
@@ -284,8 +296,8 @@ public class SolrAppointmentIndexer implements SolrIndexer
                 }
                 if ( !listItems.isEmpty( ) )
                 {
-                    SolrIndexerService.write( FormUtil.getFormItem( appointmentForm, listAllSlots ), sbLogs );
-                    SolrIndexerService.write( listItems, sbLogs );
+                    listItems.add( FormUtil.getFormItem( appointmentForm, listAllSlots ) );
+                    SolrIndexerService.writeOrFail( listItems, sbLogs );
                 }
             }
         }

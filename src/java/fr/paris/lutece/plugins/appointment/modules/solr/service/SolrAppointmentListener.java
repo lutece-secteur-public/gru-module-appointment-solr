@@ -73,27 +73,48 @@ public class SolrAppointmentListener
     private SolrAppointmentIndexer _solrAppointmentIndexer;
 
     /**
-     * Reindex the form and the slots in solr
+     * Reindex the form and the slots in solr, or remove them if the form no longer exists
      *
      * @param nIdForm
      *            the form id
+     * @param listActions
+     *            the pending actions, removed if it succeeds
+     * @return whether it succeeded
      */
-    private void reindexForm( int nIdForm )
+    boolean reindexForm( int nIdForm, List<Integer> listActions )
     {
         StringBuilder sbLogs = new StringBuilder( );
         try
         {
             AppointmentFormDTO appointmentForm = FormService.buildAppointmentFormWithoutReservationRule( nIdForm );
             _solrAppointmentIndexer.deleteFormAndListSlots( nIdForm, sbLogs );
-            SolrAppointmentLog.answered( Operation.FORM_WRITE );
-            if ( appointmentForm.getIsActive( ) )
+            if ( appointmentForm != null && appointmentForm.getIsActive( ) )
             {
                 _solrAppointmentIndexer.writeFormAndListSlots( appointmentForm, sbLogs );
             }
+            PendingSolrActions.done( listActions );
+            SolrAppointmentLog.answered( Operation.FORM_WRITE );
+            return true;
         }
         catch( IOException | SolrServerException | SolrException e )
         {
             SolrAppointmentLog.failed( Operation.FORM_WRITE, "form " + nIdForm + " and its slots", e );
+            return false;
+        }
+    }
+
+    /**
+     * Records the update of a form, then does it. During an outage it is only recorded : each call would wait for its timeout.
+     *
+     * @param nIdForm
+     *            the form id
+     */
+    private void updateForm( int nIdForm )
+    {
+        List<Integer> listActions = PendingSolrActions.record( nIdForm );
+        if ( !SolrAppointmentLog.isPaused( ) )
+        {
+            reindexForm( nIdForm, listActions );
         }
     }
 
@@ -103,14 +124,20 @@ public class SolrAppointmentListener
      * @param slot
      *            the slot
      */
-    private void reindexSlot( Slot slot )
+    private void updateSlot( Slot slot )
     {
-        StringBuilder sbLogs = new StringBuilder( );
+        List<Integer> listActions = PendingSolrActions.record( slot.getIdForm( ) );
+        if ( SolrAppointmentLog.isPaused( ) )
+        {
+            return;
+        }
         try
         {
-            _solrAppointmentIndexer.writeSlotAndForm( slot, sbLogs );
+            _solrAppointmentIndexer.writeSlotAndForm( slot, new StringBuilder( ) );
+            PendingSolrActions.done( listActions );
+            SolrAppointmentLog.answered( Operation.SLOT_WRITE );
         }
-        catch( IOException e )
+        catch( IOException | SolrServerException | SolrException e )
         {
             SolrAppointmentLog.failed( Operation.SLOT_WRITE, "slot " + slot.getIdSlot( ), e );
         }
@@ -124,10 +151,15 @@ public class SolrAppointmentListener
      */
     private void deleteForm( int nIdForm )
     {
-        StringBuilder sbLogs = new StringBuilder( );
+        List<Integer> listActions = PendingSolrActions.record( nIdForm );
+        if ( SolrAppointmentLog.isPaused( ) )
+        {
+            return;
+        }
         try
         {
-            _solrAppointmentIndexer.deleteFormAndListSlots( nIdForm, sbLogs );
+            _solrAppointmentIndexer.deleteFormAndListSlots( nIdForm, new StringBuilder( ) );
+            PendingSolrActions.done( listActions );
             SolrAppointmentLog.answered( Operation.FORM_REMOVAL );
         }
         catch( IOException | SolrServerException | SolrException e )
@@ -149,13 +181,17 @@ public class SolrAppointmentListener
             Slot slot = event.getSlot( );
             if ( FormUtil.isPeriodValidToIndex( slot.getIdForm( ), slot.getDate( ), slot.getDate( ) ) )
             {
-                reindexForm( slot.getIdForm( ) );
+                updateForm( slot.getIdForm( ) );
             }
         }
         else
         {
             Slot slot = SlotService.findSlotById( event.getIdSlot( ) );
-            reindexSlot( slot );
+            // null when the slot has been removed since, its removal has its own event
+            if ( slot != null )
+            {
+                updateSlot( slot );
+            }
         }
     }
 
@@ -169,7 +205,7 @@ public class SolrAppointmentListener
     {
         if ( FormUtil.isPeriodValidToIndex( event.getIdForm( ), event.getEndingDateTime( ).toLocalDate( ), event.getEndingDateTime( ).toLocalDate( ) ) )
         {
-            reindexForm( event.getIdForm( ) );
+            updateForm( event.getIdForm( ) );
         }
     }
 
@@ -181,7 +217,7 @@ public class SolrAppointmentListener
      */
     public void onFormChanged( @ObservesAsync FormEvent event )
     {
-        reindexForm( event.getIdForm( ) );
+        updateForm( event.getIdForm( ) );
     }
 
     /**
@@ -209,7 +245,7 @@ public class SolrAppointmentListener
             ReservationRule rule = ReservationRuleService.findReservationRuleById( week.getIdReservationRule( ) );
             if ( FormUtil.isPeriodValidToIndex( rule.getIdForm( ), week.getDateOfApply( ), week.getEndingDateOfApply( ) ) )
             {
-                reindexForm( rule.getIdForm( ) );
+                updateForm( rule.getIdForm( ) );
             }
         }
         else if ( event.getListWeekDefinition( ) != null )
@@ -221,7 +257,7 @@ public class SolrAppointmentListener
             if ( weekWithDateMin != null && weekWithDateMax != null
                     && FormUtil.isPeriodValidToIndex( nIdForm, weekWithDateMin.getDateOfApply( ), weekWithDateMax.getEndingDateOfApply( ) ) )
             {
-                reindexForm( nIdForm );
+                updateForm( nIdForm );
             }
         }
     }
