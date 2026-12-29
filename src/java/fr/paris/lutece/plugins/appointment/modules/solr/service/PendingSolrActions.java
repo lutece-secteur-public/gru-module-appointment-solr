@@ -120,6 +120,7 @@ final class PendingSolrActions
             return mapActions;
         }
 
+        /** @return plugin-solr, whose pool holds the table */
         private static Plugin plugin( )
         {
             return PluginService.getPlugin( PLUGIN_SOLR );
@@ -177,6 +178,12 @@ final class PendingSolrActions
         return _queue.list( );
     }
 
+    /**
+     * Logs that the queue cannot be used : the indexing goes on without it
+     *
+     * @param e
+     *            the error
+     */
     private static void queueFailed( RuntimeException e )
     {
         LOGGER.debug( "The queue of the updates of the index cannot be used", e );
